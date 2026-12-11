@@ -1,175 +1,198 @@
-# Proyecto integrador: Biblioteca
+# Proyecto Integrador: Biblioteca
 
-Aplicación con tres piezas que se comunican por HTTP:
+Aplicación distribuida compuesta por tres servicios que se comunican mediante HTTP:
 
 ```
 Alumno en Telegram
-   -> Bot de Telegram en Java (corre en mi computadora)
-      -> Servicio principal (Spring Boot + MySQL, en la nube)
-         -> Servicio auxiliar de multas (Spring Boot, sin base de datos, en la nube)
+   -> Bot de Telegram en Java (ejecución local)
+      -> Servicio Principal (Spring Boot + MySQL en TiDB Cloud, desplegado en Render)
+         -> Servicio Auxiliar de multas (Spring Boot sin base de datos, desplegado en Render)
 ```
 
-El bot solo le habla al servicio principal. El principal le pregunta la multa al auxiliar y la incluye en la respuesta de cada libro.
+El bot únicamente se comunica con el servicio principal. El servicio principal consulta la multa correspondiente al servicio auxiliar y la incorpora automáticamente en la respuesta de cada libro.
+
+---
 
 ## Datos de entrega
 
 | Dato | Valor |
-|---|---|
-| Repositorio | `https://github.com/<TU_USUARIO>/<TU_REPO>` |
-| URL servicio principal | `https://<TU-SERVICIO-PRINCIPAL>.up.railway.app` |
-| URL servicio auxiliar | `https://<TU-SERVICIO-AUXILIAR>.up.railway.app` |
-| Username del bot | `@<TU_BOT>` |
+| :--- | :--- |
+| **Repositorio GitHub** | `https://github.com/tanipp/integradora-biblioteca` |
+| **URL Servicio Principal** | `https://servicio-principal.onrender.com` |
+| **URL Servicio Auxiliar** | `https://biblioteca-auxiliar.onrender.com` |
+| **Username del Bot** | `@TaniaBallesteros_Integradora` |
 
-> Completa los valores entre `< >` cuando tengas los servicios desplegados.
+---
 
 ## Credenciales de prueba (Basic Auth)
 
 | Usuario | Contraseña |
-|---|---|
+| :--- | :--- |
 | `biblioteca` | `Biblioteca2026` |
 
-Se configuran con las variables de entorno `APP_USER` y `APP_PASS` del servicio principal. Solo protegen las escrituras (POST); los GET son públicos.
+Se configuran mediante las variables de entorno `APP_USER` y `APP_PASS` en el servicio principal. Protegen exclusivamente las operaciones de escritura (`POST`); todas las consultas (`GET`) son públicas.
 
-## Tarifa de multa por sección (por día de atraso)
+---
 
-| Sección | Multa por día |
-|---|---|
-| Infantil | $3 |
-| Juvenil | $4 |
-| General | $5 |
-| Referencia | $10 |
+## Tarifas de multa por sección
 
-Ejemplo: sección Infantil con 3 días de atraso -> `multaPorDia: 3`, `multaTotal: 9`.
+| Sección | Multa por día de atraso |
+| :--- | :--- |
+| Infantil | \$3.00 |
+| Juvenil | \$4.00 |
+| General | \$5.00 |
+| Referencia | \$10.00 |
+
+**Ejemplo:** Un libro de la sección `General` con `4` días de atraso devuelve `multaPorDia: 4` y `multaTotal: 20`.
+
+---
 
 ## Estructura del repositorio
 
-```
-servicio-principal/   Spring Boot + JPA + MySQL + Basic Auth
-servicio-auxiliar/    Spring Boot, cálculo de multas (sin base de datos)
-bot-telegram/         Bot de Telegram en Java
+```text
+servicio-principal/   API REST en Spring Boot + JPA + MySQL (TiDB Cloud) + Basic Auth
+servicio-auxiliar/    API REST en Spring Boot para cálculo de multas (sin base de datos)
+bot-telegram/         Cliente Bot de Telegram en Java
 ```
 
-## API del servicio principal
+---
+
+## Endpoints de los servicios
+
+### Servicio Principal (`https://servicio-principal.onrender.com`)
 
 | Método | Ruta | Acceso | Respuestas |
-|---|---|---|---|
-| GET | `/libros` | público | 200 |
-| GET | `/libros/{id}` | público | 200, 404 si no existe |
-| GET | `/autores` | público | 200 (autores con sus libros) |
-| GET | `/autores/{id}/libros` | público | 200, 404 si el autor no existe |
-| POST | `/libros` | Basic Auth | 201, 400 si faltan datos, 401 sin credenciales o con credenciales malas |
-| POST | `/autores` | Basic Auth | 201, 400, 401 |
-| GET | `/salud` | público | 200 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/libros` | Público | `200 OK` (lista de libros con `multaPorDia`) |
+| `GET` | `/libros/{id}` | Público | `200 OK`, `404 Not Found` si no existe |
+| `GET` | `/autores` | Público | `200 OK` (autores con sus libros) |
+| `GET` | `/autores/{id}/libros` | Público | `200 OK`, `404 Not Found` si el autor no existe |
+| `POST` | `/libros` | Basic Auth | `201 Created`, `400 Bad Request`, `401 Unauthorized` |
+| `POST` | `/autores` | Basic Auth | `201 Created`, `400 Bad Request`, `401 Unauthorized` |
+| `GET` | `/salud` | Público | `200 OK` |
 
-Cuerpo del `POST /libros`:
-
+**Ejemplo de cuerpo para `POST /libros`:**
 ```json
-{ "titulo": "Rayuela", "seccion": "General", "autorId": 1, "anio": 1963 }
+{
+  "titulo": "El principito",
+  "seccion": "Infantil",
+  "autorId": 2,
+  "anio": 1943
+}
 ```
 
-Ejemplo de respuesta de un libro (la multa viene del servicio auxiliar):
-
+**Ejemplo de respuesta de libro (con multa integrada desde el servicio auxiliar):**
 ```json
-{ "id": 1, "titulo": "Cien años de soledad", "seccion": "General", "anio": 1967,
-  "autorId": 1, "autorNombre": "Gabriel García Márquez", "multaPorDia": 5 }
+{
+  "id": 1,
+  "titulo": "El principito",
+  "seccion": "Infantil",
+  "anio": 1943,
+  "autorId": 2,
+  "autorNombre": "Antoine de Saint-Exupéry",
+  "multaPorDia": 3
+}
 ```
 
-Si el auxiliar no responde, el libro se devuelve igual pero **sin** el campo `multaPorDia`.
+> **Tolerancia a fallos:** Si el servicio auxiliar no responde o se encuentra suspendido, el servicio principal captura la excepción y entrega el catálogo de libros sin interrumpir el servicio (omitiendo el campo `multaPorDia`).
 
-## API del servicio auxiliar (2 endpoints)
+### Servicio Auxiliar (`https://biblioteca-auxiliar.onrender.com`)
 
 | Método | Ruta | Descripción |
-|---|---|---|
-| GET | `/multa?seccion=Infantil&diasAtraso=3` | `{"seccion":"Infantil","diasAtraso":3,"multaPorDia":3,"multaTotal":9}` |
-| GET | `/tarifas` | Tarifas configuradas por sección |
+| :--- | :--- | :--- |
+| `GET` | `/multa?seccion=Infantil&diasAtraso=3` | Devuelve `{"seccion":"Infantil","diasAtraso":3,"multaPorDia":3,"multaTotal":9}` |
+| `GET` | `/tarifas` | Devuelve la tabla de tarifas configuradas por sección |
 
-## Variables de entorno
+---
 
-**Servicio principal**
+## Variables de entorno (Despliegue en Render)
 
-| Variable | Para qué sirve |
-|---|---|
-| `DB_URL` | URL JDBC de MySQL. En Railway: `jdbc:mysql://${{MySQL.MYSQLHOST}}:${{MySQL.MYSQLPORT}}/${{MySQL.MYSQLDATABASE}}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` |
-| `DB_USER` | Usuario de MySQL (en Railway: `${{MySQL.MYSQLUSER}}`) |
-| `DB_PASS` | Contraseña de MySQL (en Railway: `${{MySQL.MYSQLPASSWORD}}`) |
-| `APP_USER` | Usuario del Basic Auth |
-| `APP_PASS` | Contraseña del Basic Auth |
-| `AUXILIAR_URL` | URL pública del servicio auxiliar (sin `/` al final) |
-| `PORT` | Puerto (la nube lo asigna sola) |
+### Servicio Principal
 
-**Servicio auxiliar:** solo `PORT` (opcional).
+| Variable | Descripción |
+| :--- | :--- |
+| `DB_URL` | Cadena JDBC de MySQL en TiDB Cloud (`jdbc:mysql://gateway01.ap-northeast-1.prod.aws.tidbcloud.com:4000/test?sslMode=VERIFY_IDENTITY`) |
+| `DB_USER` | Usuario de conexión a TiDB Cloud |
+| `DB_PASS` | Contraseña de conexión a TiDB Cloud |
+| `APP_USER` | Usuario único para Basic Auth (`biblioteca`) |
+| `APP_PASS` | Contraseña única para Basic Auth (`Biblioteca2026`) |
+| `AUXILIAR_URL` | URL pública del servicio auxiliar (`https://biblioteca-auxiliar.onrender.com`) |
+| `PORT` | Puerto asignado automáticamente por Render |
 
-## Correr todo en local
+### Servicio Auxiliar
+- `PORT` (asignado automáticamente por Render).
 
-Requisitos: Java 17 y Maven. Para el principal, un MySQL local.
+---
+
+## Ejecución en entorno local
+
+**Requisitos:** Java 17 y Apache Maven.
 
 ```bash
-# 1. Servicio auxiliar (puerto 8081)
+# 1. Levantar el servicio auxiliar (puerto 8081)
 cd servicio-auxiliar
 mvn spring-boot:run
 
-# 2. Servicio principal (puerto 8080); en otra terminal
+# 2. Levantar el servicio principal (puerto 8080) en otra terminal
 cd servicio-principal
-export DB_USER=root DB_PASS=tu_password_de_mysql
-export APP_USER=biblioteca APP_PASS=Biblioteca2026
+export DB_URL="jdbc:mysql://[gateway01.ap-northeast-1.prod.aws.tidbcloud.com:4000/test?sslMode=VERIFY_IDENTITY](https://gateway01.ap-northeast-1.prod.aws.tidbcloud.com:4000/test?sslMode=VERIFY_IDENTITY)"
+export DB_USER="tu_usuario_tidb"
+export DB_PASS="tu_password_tidb"
+export APP_USER="biblioteca"
+export APP_PASS="Biblioteca2026"
+export AUXILIAR_URL="http://localhost:8081"
 mvn spring-boot:run
 ```
 
-En Windows (PowerShell) usa `$env:APP_USER="biblioteca"` en lugar de `export`.
+---
 
-## Cómo correr el bot
+## Cómo funciona y cómo correr el Bot de Telegram
 
-1. Crea tu bot con **@BotFather** en Telegram y copia el token.
-2. Entra a `bot-telegram/` y crea tus archivos locales a partir de los ejemplos:
+### Arquitectura y funcionamiento interno del bot
+El bot está desarrollado en Java (usando `TelegramBots` y `java.net.http.HttpClient`) y se divide en cuatro componentes principales:
+1. **`Main.java`:** Lee los archivos locales `token.txt` y `credenciales.txt` (que no se suben a GitHub), inicializa la sesión con la API de Telegram mediante *long polling* o arranca `ModoConsola.java` si se ejecuta con `--consola`.
+2. **`ConexionBot.java`:** Escucha en tiempo real los mensajes entrantes de los usuarios en Telegram, extrae el `chatId` y el texto del comando, y envía de vuelta la respuesta formateada.
+3. **`LogicaBot.java`:** Interpreta el comando escrito por el usuario (`listar`, `buscar`, `autores`, `agregar`), valida que los parámetros tengan el formato esperado (por ejemplo, separando los campos con `|`) y construye los mensajes legibles para el chat.
+4. **`ClienteApi.java`:** Realiza las peticiones HTTP hacia el **Servicio Principal** (`GET` públicos sin autenticación y `POST` codificando las credenciales en cabecera `Authorization: Basic ...`). Si el servicio en la nube tarda en responder o no está disponible, captura el error de red y devuelve un mensaje claro al usuario sin detener la ejecución del bot.
+
+### Pasos para ejecutarlo localmente
+1. Obtén el token de tu bot mediante **@BotFather** en Telegram.
+2. Entra a la carpeta `bot-telegram/` y crea tus archivos locales a partir de las plantillas (están ignorados en `.gitignore` y no se suben al repositorio):
    ```bash
    cd bot-telegram
-   cp token.txt.example token.txt                 # pega tu token dentro
-   cp credenciales.txt.example credenciales.txt   # usuario, password y api_url
+   cp token.txt.example token.txt
+   cp credenciales.txt.example credenciales.txt
    ```
-   `token.txt` y `credenciales.txt` están en `.gitignore`: **no se suben a GitHub**.
-3. En `credenciales.txt` pon la URL pública de tu servicio principal en `api_url`.
-4. Ejecuta:
+3. Pega el token en `token.txt` y configura `credenciales.txt` apuntando al servicio principal en Render:
+   ```properties
+   api_url=[https://servicio-principal.onrender.com](https://servicio-principal.onrender.com)
+   usuario=biblioteca
+   password=Biblioteca2026
+   ```
+4. Compila y ejecuta el bot:
    ```bash
    mvn -q compile exec:java
    ```
-   Para probar sin Telegram: `mvn -q compile exec:java -Dexec.args="--consola"`.
+   *(Para probar en modo consola sin Telegram: `mvn -q compile exec:java -Dexec.args="--consola"`).*
 
-### Comandos del bot
+### Comandos disponibles en Telegram
 
-| Comando | Qué hace |
-|---|---|
-| `listar` | Lista los libros |
-| `buscar <id>` | Muestra un libro (mensaje claro si no existe) |
-| `autores` | Autores con sus libros |
-| `agregar Título \| Sección \| autorId \| año` | Crea un libro con el POST (el año es opcional) |
+| Comando | Función |
+| :--- | :--- |
+| `listar` | Muestra el listado completo de libros y su multa por día |
+| `buscar <id>` | Consulta un libro específico por ID (avisa si no existe) |
+| `autores` | Lista los autores registrados junto con sus libros |
+| `agregar Título \| Sección \| autorId \| año` | Registra un nuevo libro mediante `POST` autenticado (el año es opcional) |
 
-Si la API no responde, el bot contesta con un mensaje claro en lugar de fallar.
+---
 
-## Despliegue en la nube (Railway)
+## Notas de despliegue y pruebas
 
-Un solo proyecto de Railway con tres servicios: **MySQL**, **auxiliar** y **principal**. Cada servicio Spring incluye su `Dockerfile`, que Railway detecta automáticamente.
-
-1. Sube este repo a tu GitHub.
-2. En Railway crea un proyecto vacío y agrega el servicio **MySQL** (*Create > Database > MySQL*).
-3. Agrega el servicio **auxiliar** (*Create > GitHub Repo*), con *Root Directory* = `/servicio-auxiliar`, y genera su dominio público (*Settings > Networking > Generate Domain*).
-4. Agrega el servicio **principal** con *Root Directory* = `/servicio-principal`, las variables de la tabla anterior (`AUXILIAR_URL` = dominio público del auxiliar, sin `/` al final) y genera su dominio público.
-5. Verifica `https://<principal>/libros` en el navegador.
-
-Nota: en el plan gratuito los servicios pueden "dormirse" por inactividad y tardar en despertar. Abre las dos URL unos minutos antes de la revisión (primero la del auxiliar).
-
-## Pruebas con curl (equivalentes a Postman)
+- **Base de datos:** MySQL serverless alojada en **TiDB Cloud**.
+- **Servicios web:** Desplegados en **Render** mediante los archivos `Dockerfile` de cada módulo. En el plan gratuito de Render los servicios se suspenden tras 15 minutos sin tráfico; antes de realizar pruebas en vivo, abrir `https://biblioteca-auxiliar.onrender.com/tarifas` y `https://servicio-principal.onrender.com/libros` para activarlos.
 
 ```bash
-URL=https://<TU-SERVICIO-PRINCIPAL>.up.railway.app
-
-curl $URL/libros                       # 200
-curl $URL/libros/1                     # 200
-curl -i $URL/libros/9999               # 404
-curl $URL/autores/1/libros             # 200
-
-NUEVO='{"titulo":"Rayuela","seccion":"General","autorId":1,"anio":1963}'
-curl -i -X POST $URL/libros -H "Content-Type: application/json" -d "$NUEVO"                               # 401
-curl -i -X POST $URL/libros -H "Content-Type: application/json" -u biblioteca:mal -d "$NUEVO"             # 401
-curl -i -X POST $URL/libros -H "Content-Type: application/json" -u biblioteca:Biblioteca2026 -d "$NUEVO" # 201
-curl -i -X POST $URL/libros -H "Content-Type: application/json" -u biblioteca:Biblioteca2026 -d '{}'      # 400
+URL=[https://servicio-principal.onrender.com](https://servicio-principal.onrender.com)
 ```
+
+
