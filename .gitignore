@@ -1,0 +1,14 @@
+# Secretos (regla 8: nunca se suben a GitHub)
+token.txt
+credenciales.txt
+.env
+
+# Compilados
+target/
+
+# Sistema y editores
+.DS_Store
+__MACOSX/
+.idea/
+*.iml
+.vscode/
